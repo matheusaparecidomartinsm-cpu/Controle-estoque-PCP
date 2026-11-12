@@ -239,6 +239,8 @@ tbody tr:last-child td{border-bottom:0}
 .col.ok{color:var(--verde);background:rgba(52,224,161,.12)}
 .col.miss{color:var(--vermelho);background:rgba(255,92,122,.12)}
 .warn{margin:0;padding:11px 14px;border-radius:12px;background:rgba(255,211,110,.09);color:#FFE19C;font-size:13px;line-height:1.5}
+.quase-aviso{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid rgba(251,146,60,.45);background:rgba(251,146,60,.07)}
+.quase-aviso .prev{margin:0}
 .err{margin:0;padding:11px 14px;border-radius:12px;background:rgba(255,92,122,.12);color:#FF8DA3;font-size:13px;line-height:1.5}
 .prev{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
 .prev table{min-width:700px;font-size:12.5px}
@@ -1014,6 +1016,10 @@ td.sug{font-weight:700;color:#fff}
   }
   // Quanto ainda falta entregar da O.S, na proporção do que já foi produzido.
   const restanteOS = (o) => o.qtd > 0 ? Math.max(0, 1 - (o.prod || 0) / o.qtd) : 1;
+  // Parte da O.S já produzida (0 a 1+). Acima de 90% a O.S está acabando: a gráfica não roda 100%.
+  const LIMITE_QUASE = 0.9;
+  const pctOS = (o) => o.qtd > 0 ? (o.prod || 0) / o.qtd : 0;
+  const ordQuase = (a, b) => (!!a.outras - !!b.outras) || (b.pct - a.pct);
 
   // Algumas exportações formatam Produzido/Restante como data; volta ao número original.
   const numCel = (v) => v instanceof Date ? Math.round((v.getTime() - Date.UTC(1899, 11, 30)) / 864e5) : num(v);
@@ -1067,7 +1073,7 @@ td.sug{font-weight:700;color:#fff}
     });
     // Produto sem OS no site só ganha OS aberta nos últimos 30 dias da planilha: as mais antigas sem apontamento costumam estar paradas ou já entregues.
     const recente = ultima ? ultima - 30 * 864e5 : 0;
-    const st = { ligados: 0, viaObs: 0, manual: 0, limpos: 0, mudou: 0, obs: 0, amostra: [] };
+    const st = { ligados: 0, viaObs: 0, manual: 0, limpos: 0, mudou: 0, obs: 0, amostra: [], quase: [] };
     const out = {};
     for (const t of tabs) {
       out[t] = state.docs[t].itens.map((x) => {
@@ -1086,6 +1092,11 @@ td.sug{font-weight:700;color:#fff}
         if (!abertas.length) {
           if (limpar && atual) { y[7] = ''; y[8] = ''; y[9] = ''; y[10] = ''; y[14] = ''; if (y.length > 15) y[15] = null; st.limpos++; }
           return y;
+        }
+        { // O.S que já produziram 90% ou mais: não rodam 100%, então é hora de liberar a próxima
+          const altas = abertas.filter((a) => pctOS(a) >= LIMITE_QUASE);
+          const resto = abertas.filter((a) => pctOS(a) < LIMITE_QUASE).map((a) => a.os);
+          altas.forEach((a) => st.quase.push({ tab: t, cod, nome: y[1], os: a.os, pct: Math.round(pctOS(a) * 1000) / 10, qtd: a.qtd, prod: a.prod, etapa: etapaOS(a), outras: resto.join(', ') }));
         }
         const o = abertas[0]; const via = cands.get(o.os);
         st.ligados++; if (via === 'obs') st.viaObs++; if (via === 'manual') st.manual++;
@@ -1216,18 +1227,31 @@ td.sug{font-weight:700;color:#fff}
               + (s.amostra.length ? '<div class="prev"><table><thead><tr><th>Produto</th><th>OS</th><th>Última movimentação</th><th>Previsão</th></tr></thead><tbody>' + s.amostra.slice().sort((p, q) => (q.de !== q.os) - (p.de !== p.os)).slice(0, 6).map((a) => '<tr><td style="white-space:normal">' + esc(a.cod) + ' - ' + esc(a.nome) + '</td><td>' + (a.de !== a.os ? '<span class="muted">' + esc(a.de) + ' → </span>' : '') + esc(a.os) + (a.outras ? '<span class="muted"> (+' + esc(a.outras) + ')</span>' : '') + '</td><td>' + esc(a.etapa) + '</td><td>' + esc(a.prev || '—') + '</td></tr>').join('') + '</tbody></table></div><p class="meta">Exemplos de produtos que mudam.</p>' : '')
             : '<p style="margin:0;font-size:16px;line-height:1.45">Só a planilha de Observações: atualiza a observação de <b>' + s.obs + ' produtos</b>, pela OS que já está em cada um.</p>';
         };
+        const avisoQuase = () => {
+          const q = v.st.quase.slice().sort(ordQuase); if (!q.length) return '';
+          const sem = q.filter((x) => !x.outras).length;
+          return '<div class="quase-aviso"><p style="margin:0;font-size:16px;line-height:1.45"><b>' + q.length + (q.length === 1 ? ' O.S já produziu' : ' O.S já produziram') + ' 90% ou mais.</b> ' + (sem ? sem + (sem === 1 ? ' material não tem' : ' materiais não têm') + ' outra O.S aberta: hora de liberar a próxima.' : 'Todos os materiais já têm outra O.S aberta.') + '</p>'
+            + '<div class="prev"><table><thead><tr><th>Produto</th><th>O.S</th><th class="n">Produzido</th><th>Última movimentação</th><th>Outra O.S aberta</th></tr></thead><tbody>'
+            + q.map((x) => '<tr><td style="white-space:normal">' + esc(x.cod) + ' - ' + esc(x.nome) + '</td><td>' + esc(x.os) + '</td><td class="n" style="font-weight:600;color:' + (x.outras ? 'var(--paper)' : 'var(--critico)') + '">' + fmt(x.pct) + '%</td><td>' + esc(x.etapa) + '</td><td>' + (x.outras ? esc(x.outras) : '<span style="color:var(--critico)">Nenhuma</span>') + '</td></tr>').join('')
+            + '</tbody></table></div></div>';
+        };
         dialogo('<h2 id="dlg-t">Importar OS</h2>'
           + '<p class="meta">' + res.nomes.map(esc).join(' + ') + (res.ordens ? ': <b style="color:var(--paper)">' + res.ordens.linhas.length + ' OS</b>' : '') + (res.obsMap ? ', ' + res.obsMap.size + ' observações' : '') + '.</p>'
+          + '<div id="os-quase">' + avisoQuase() + '</div>'
           + '<div id="os-resumo" style="display:flex;flex-direction:column;gap:12px">' + resumo() + '</div>'
           + (res.ordens ? '<label class="check" for="limpar"><input type="checkbox" id="limpar"' + (completa ? ' checked' : '') + '><span>Tirar a OS dos produtos que não têm OS em aberto nesta planilha (use quando ela traz todas as OS).</span></label>' : '')
           + '<div class="row-end"><button class="btn quiet" type="button" data-cancel>Cancelar</button><button class="btn solid" type="button" id="ok">Salvar</button></div>');
-        if ($('limpar')) $('limpar').addEventListener('change', () => { v = prever($('limpar').checked); $('os-resumo').innerHTML = resumo(); });
+        if ($('limpar')) $('limpar').addEventListener('change', () => { v = prever($('limpar').checked); $('os-resumo').innerHTML = resumo(); $('os-quase').innerHTML = avisoQuase(); });
         $('ok').addEventListener('click', async () => {
           $('ok').disabled = true; $('ok').textContent = 'Salvando…';
           try {
             for (const t of v.tabs) await state.db.doc('estoque/' + t).update({ itens: v.out[t] });
-            await state.db.doc('estoque/os').set({ atualizadoEm: new Date().toISOString(), arquivo: res.nomes.join(' + '), produtos: v.st.ligados });
-            fechar(); toast(res.ordens ? 'OS ligadas a ' + v.st.ligados + ' produtos.' : 'Observações atualizadas em ' + v.st.obs + ' produtos.');
+            const osDoc = { atualizadoEm: new Date().toISOString(), arquivo: res.nomes.join(' + '), produtos: v.st.ligados };
+            if (res.ordens) osDoc.quase = v.st.quase.map(({ tab, ...x }) => x);
+            else if (state.osInfo && state.osInfo.quase) osDoc.quase = state.osInfo.quase; // só observações: mantém o aviso anterior
+            await state.db.doc('estoque/os').set(osDoc);
+            const nq = res.ordens ? v.st.quase.filter((x) => !x.outras).length : 0;
+            fechar(); toast(res.ordens ? 'OS ligadas a ' + v.st.ligados + ' produtos.' + (nq ? ' ' + nq + (nq === 1 ? ' O.S passou' : ' O.S passaram') + ' de 90% sem outra O.S aberta.' : '') : 'Observações atualizadas em ' + v.st.obs + ' produtos.');
           } catch (err) { $('ok').disabled = false; $('ok').textContent = 'Tentar de novo'; toast('Não deu para salvar as OS. Confira a conexão e tente de novo.', true); }
         });
       }
@@ -1430,7 +1454,19 @@ td.sug{font-weight:700;color:#fff}
     semPrev.sort((a, b) => a.cobEnt - b.cobEnt);
     proxima.sort((a, b) => a.proxDias - b.proxDias);
     excesso.sort((a, b) => b.cobOS - a.cobOS);
-    return { cfg, abrir, atrasadas, semPrev, proxima, excesso };
+    // O.S acima de 90% da última importação, ligadas ao produto como ele está agora no site
+    const quase = [];
+    const lista = (state.osInfo && state.osInfo.quase) || [];
+    for (const q of lista) {
+      for (const t of ['jit', 'gen']) {
+        const doc = state.docs[t]; if (!doc) continue;
+        const i = doc.itens.findIndex((it) => String(it[0]) === String(q.cod)); if (i < 0) continue;
+        const r = computa(doc.itens[i], i, doc.atualizadoEm); if (!casaBusca(r)) break;
+        quase.push(Object.assign({}, q, { r: Object.assign(r, { tab: t }) })); break;
+      }
+    }
+    quase.sort(ordQuase);
+    return { cfg, abrir, atrasadas, semPrev, proxima, excesso, quase };
   }
   function renderAcoes() {
     const A = calcAcoes(); const c = A.cfg;
@@ -1489,6 +1525,17 @@ td.sug{font-weight:700;color:#fff}
         + '<td class="n dias" style="color:var(--azul)">' + fmt(r.cobOS) + '</td>'
         + '<td class="n">' + fmt(r.cobOS - c.teto) + ' dias</td></tr>').join('')
       + '</tbody></table></div>' : vazio('Nenhuma O.S deixa o estoque acima do teto de cobertura.');
+    const tQuase = A.quase.length ? '<div class="sheet acoes-sheet"><table><thead><tr><th>Produto</th><th>O.S</th><th class="n">Qtd. O.S</th><th class="n">Produzido</th><th class="n">%</th><th>Última mov.</th><th>Outra O.S aberta</th><th class="n">Disponível</th><th class="n">Dias</th></tr></thead><tbody>'
+      + A.quase.map((x) => { const r = x.r; return '<tr class="r">' + prod(r)
+        + '<td>' + esc(x.os) + '</td>'
+        + '<td class="n">' + fmt(x.qtd) + '</td>'
+        + '<td class="n">' + fmt(x.prod) + '</td>'
+        + '<td class="n" style="font-weight:600;color:' + (x.outras ? 'var(--paper)' : 'var(--critico)') + '">' + fmt(x.pct) + '%</td>'
+        + '<td>' + esc(x.etapa || '—') + '</td>'
+        + '<td>' + (x.outras ? esc(x.outras) : '<span style="color:var(--critico)">Nenhuma: liberar outra</span>') + '</td>'
+        + '<td class="n">' + fmt(r.disp) + '</td>'
+        + '<td class="n dias" style="color:' + dCor(r.semGiro ? 999 : r.cob) + '">' + esc(r.dias) + '</td></tr>'; }).join('')
+      + '</tbody></table></div>' : vazio('Nenhuma O.S passou de 90% produzido na última importação.');
     const plano = '<div class="plano">'
       + '<label class="plano-campo" for="pl-prazo">Prazo de produção<span><input id="pl-prazo" type="number" min="1" max="365" value="' + c.prazo + '"' + (state.canEdit ? '' : ' disabled') + '> dias</span></label>'
       + '<label class="plano-campo" for="pl-margem">Margem de segurança<span><input id="pl-margem" type="number" min="0" max="180" value="' + c.margem + '"' + (state.canEdit ? '' : ' disabled') + '> dias</span></label>'
@@ -1499,6 +1546,7 @@ td.sug{font-weight:700;color:#fff}
       + '</div>';
     $('acoes').innerHTML = plano
       + bloco('Precisa abrir OS', 'Itens sem OS que, contando a entrega pendente, acabam antes de ' + c.prazo + ' dias de produção mais ' + c.margem + ' de margem. A sugestão cobre esse período em caixas inteiras. Ruptura em vermelho: acaba antes de uma OS aberta hoje ficar pronta.', A.abrir.length, tAbrir)
+      + bloco('O.S acima de 90%', 'O.S que já produziram 90% ou mais da quantidade, na última planilha de O.S importada. Como não rodamos 100%, a O.S está acabando: em vermelho, os materiais sem outra O.S aberta, para liberar a próxima.', A.quase.length, tQuase)
       + bloco('Abrir a próxima O.S', 'Materiais com O.S em andamento cujo estoque, somado ao que falta chegar dessa O.S, não dura até uma nova O.S ficar pronta (' + c.prazo + ' dias + ' + c.margem + ' de margem, com consumo ' + c.folga + '% maior). Aparecem 7 dias antes da data limite. A sugestão cobre esse período sem passar de ' + c.teto + ' dias de cobertura. “Reta final”: única O.S do material, já nas etapas finais.', A.proxima.length, tProx)
       + bloco('OS atrasadas', 'OS abertas com a previsão de entrega já vencida.', A.atrasadas.length, tAtr)
       + bloco('OS sem previsão', 'Itens com OS aberta, sem data de previsão, que acabam antes do prazo de produção.', A.semPrev.length, tSem)
@@ -1518,6 +1566,7 @@ td.sug{font-weight:700;color:#fff}
       const sh = (nome, cab, linhas) => { const ws = XLSX.utils.aoa_to_sheet([cab, ...linhas]); ws['!cols'] = cab.map((_, i) => ({ wch: i === 1 ? 58 : 16 })); XLSX.utils.book_append_sheet(wb, ws, nome); };
       sh('Precisa abrir OS', ['Código', 'Descrição', 'Cliente', 'Disponível', 'Entrega pendente', 'Média mensal', 'Dias c/ entrega', 'Ruptura', 'Prazo (dias)', 'Sugestão de OS (cx)'], A.abrir.map((r) => [r.cod, r.nome, r.cli, r.disp, r.ent, r.media, r.cobEnt, r.rupt, r.lead, r.sug]));
       sh('Abrir a próxima O.S', ['Código', 'Descrição', 'Cliente', 'O.S atual', 'Última movimentação', 'Disponível', 'O.S aberta (cx)', 'Dias após O.S', 'Abrir em (dias)', 'Sugestão (cx)'], A.proxima.map((r) => [r.cod, r.nome, r.cli, r.os, r.etapa, r.disp, r.osCx, Math.round(r.cobOS), Math.max(0, r.proxDias), r.sugProx]));
+      sh('O.S acima de 90%', ['Código', 'Descrição', 'Cliente', 'O.S', 'Qtd. O.S', 'Produzido', '% produzido', 'Última movimentação', 'Outra O.S aberta', 'Disponível'], A.quase.map((x) => [x.cod, x.r.nome, x.r.cli, x.os, x.qtd, x.prod, x.pct, x.etapa, x.outras || 'Nenhuma', x.r.disp]));
       sh('OS atrasadas', ['Código', 'Descrição', 'Cliente', 'OS', 'Previsão', 'Atraso (dias)', 'Última movimentação', 'Disponível', 'Dias c/ entrega'], A.atrasadas.map((r) => [r.cod, r.nome, r.cli, r.os, r.prev, r.atraso, r.etapa, r.disp, r.cobEnt]));
       sh('OS sem previsão', ['Código', 'Descrição', 'Cliente', 'OS', 'Última movimentação', 'Dias c/ entrega', 'Prazo (dias)'], A.semPrev.map((r) => [r.cod, r.nome, r.cli, r.os, r.etapa, r.cobEnt, r.lead]));
       sh('Acima do teto', ['Código', 'Descrição', 'Cliente', 'OS', 'Disponível', 'O.S aberta (cx)', 'Média mensal', 'Dias após O.S'], A.excesso.map((r) => [r.cod, r.nome, r.cli, r.os, r.disp, r.osCx, r.media, Math.round(r.cobOS)]));

@@ -10,6 +10,7 @@ Site de controle diário de estoque do PCP da ProFood Embalagens, com os produto
 
 - **Ações de hoje** (aba que abre primeiro): três listas do que precisa ser feito. *Precisa abrir OS*: itens sem OS que, contando a entrega pendente, acabam antes do prazo de produção mais a margem de segurança, com a quantidade sugerida em caixas (consumo do período menos disponível e entrega pendente). *OS atrasadas*: OS com a previsão vencida. *OS sem previsão*: itens com OS aberta, sem data, que acabam antes do prazo. O prazo (padrão 60 dias) e a margem (padrão 15 dias) ficam na própria tela; dá para usar o LeadTime da planilha item por item. Baixa as listas em Excel.
   - *Abrir a próxima O.S*: para materiais com O.S em andamento, data limite para abrir a próxima = (disponível + o que falta chegar da O.S) ÷ (consumo com folga de 10%) − prazo de produção − margem. Aparece 7 dias antes; a sugestão cobre prazo + margem sem passar do teto de cobertura (120 dias). Selo "reta final" quando é a única O.S e já está em corte e vinco ou depois.
+  - *O.S acima de 90%*: ao importar a planilha de O.S, o site avisa quais O.S já produziram 90% ou mais da quantidade (não rodamos 100%, então a O.S está acabando). Em destaque, os materiais sem outra O.S aberta, para liberar a próxima. A lista fica salva em Ações de hoje até a próxima importação e sai no Excel.
   - *Estoque acima do teto*: O.S que deixam o material com mais dias de cobertura do que o teto.
   - Na tabela, a coluna "Próxima O.S" mostra a data limite ou "Abrir agora".
 
