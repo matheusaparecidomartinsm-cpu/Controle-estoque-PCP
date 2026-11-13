@@ -175,6 +175,7 @@ details.conf[open]>summary{margin-bottom:6px}
 .askbtn.duo{border-color:rgba(163,230,53,.45)}
 .askmulti{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;font-size:13px}
 .eqlog{margin:14px 0 0;font-size:13.5px}
+.estqn{margin-top:2px}
 .eqopts{margin:0;padding:12px 14px;border:1px dashed var(--line2);border-radius:12px;font-size:13px;background:var(--sunk)}.eqop{margin-top:8px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .reco{margin:16px 0 0;padding:14px 16px;border:1px solid var(--teal-line);border-radius:var(--r-card);font-size:13px;background:linear-gradient(180deg,rgba(45,212,191,.07),transparent),var(--surface)}.recoi{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);line-height:1.6}
 .hcard{margin:12px 0;padding:14px 16px;display:grid;gap:10px}
@@ -577,6 +578,7 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
   if(h.fb){it.fb=h.fb;it.fbSel=h.fb;if(!it.cands.includes(h.fb))it.cands=[h.fb,...it.cands];}it.nxMan=me.nx;render([]);},true);
 
 // ===== integração com o Controle de Estoque (aba Montagem) =====
+const ESTQ={};
 (function(){
   if(new URLSearchParams(location.search).has('embed'))document.documentElement.classList.add('embed');
   function codCompleto(cod,nome){
@@ -596,16 +598,32 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
     const nm=(full&&NAMES[full]?NAMES[full][0]:String(d.nome||'')).trim();
     const linha=[full,nm,d.caixas>0?d.caixas:''].filter(Boolean).join(' ');
     if(!linha)return;
+    if(full&&d.ctx)ESTQ[full]=Object.assign({nome:nm},d.ctx);
     const ta=document.getElementById('mmtxt');
-    ta.value=(d.somar&&ta.value.trim()?ta.value.replace(/\s*$/,'')+'\n':'')+linha;
+    // junta com o que já está na lista; se o produto já estiver lá, troca a linha dele
+    const exemplo=ta.value.trim()===EX.trim();
+    const atuais=(exemplo?'':ta.value).split('\n').filter(l=>l.trim());
+    const ja=full?atuais.findIndex(l=>l.includes(full)):-1;
+    let repetido=false;
+    if(ja>=0){atuais[ja]=linha;repetido=true;}else atuais.push(linha);
+    ta.value=atuais.join('\n');
     document.getElementById('mmun').checked=false;
     tab('mm');
     const ex=document.getElementById('fromest');if(ex)ex.remove();
-    ta.closest('.mm-in').insertAdjacentHTML('afterend',`<p class="fromest" id="fromest">Veio do <b>Controle de Estoque</b>: ${esc(d.nome||full)}${d.caixas>0?` · sugestão de <b>${fmt(d.caixas)} cx</b> para 60 dias`:''}${d.detalhe?` <span class="src">(${esc(d.detalhe)})</span>`:''}. Pode alterar a quantidade no quadro Quantidades.</p>`);
+    ta.closest('.mm-in').insertAdjacentHTML('afterend',`<p class="fromest" id="fromest">${repetido?'Atualizado na montagem':'Veio do <b>Controle de Estoque</b>'}: ${esc(d.nome||full)}${d.caixas>0?` · liberar <b>${fmt(d.caixas)} cx</b> para fechar 60 dias`:''}${d.detalhe?` <span class="src">(${esc(d.detalhe)})</span>`:''} · pode alterar a quantidade no quadro Quantidades.</p>`);
     montar();window.scrollTo({top:0,behavior:'smooth'});
   });
   if(window.parent!==window)try{parent.postMessage({type:'bm:pronto'},location.origin)}catch(x){}
 })();
+// Com o contexto do Controle de Estoque: quantos dias de estoque a quantidade digitada deixa.
+const DIAS_ALVO=60;
+function notaEstoque(i){
+  const e=ESTQ[i.cod];if(!e||!(e.porDia>0))return '';
+  const p=i.mult||1,cx=i.unid==null?0:i.unid/p;
+  const dias=Math.round((e.jaTem+cx)/e.porDia);
+  const sobra=Math.round(cx-e.sug);
+  return `<div class="src estqn${sobra>0?' warnln':''}">${sobra>0?'Passa dos ':''}${fmt(dias)} dias de estoque${sobra>0?` · ${fmt(sobra)} cx a mais que o necessário`:` · liberar ${fmt(e.sug)} cx fecha ${DIAS_ALVO} dias`}</div>`;
+}
 let OCS={};document.addEventListener('change',e=>{const c=e.target.closest&&e.target.closest('.ocin');if(!c)return;const v=c.value.trim();if(v)OCS[c.dataset.ock]=v;else delete OCS[c.dataset.ock];render([]);});
 let ITEMS=[];const OPENCONF=new Set();
 function montar(){
@@ -745,7 +763,7 @@ function render(errs){
    <div class="tbl"><table><thead><tr><th>Produto</th><th class="r">Cx / pct</th><th class="r">Unidades</th><th>Montagem</th><th>Tipo · origem</th><th>Novo</th></tr></thead><tbody>
    ${ITEMS.map((i,idx)=>`<tr><td><span class="mono">${esc(i.cod)}</span> ${esc(i.nome)}${i.split?` <span class="chip fb">FB ${esc(i.fb)}</span>`:''}</td>
      <td class="r"><input class="qin" type="number" min="0" step="any" id="qu${idx}" data-q="${idx}" value="${i.unid==null?'':+(i.unid/(i.mult||1)).toFixed(2)}" placeholder="cx/pct" aria-label="Caixas ou pacotes de ${esc(i.cod)}"></td>
-     <td class="r num">${i.unid!=null?fmt(i.unid):'—'}<div class="src">${i.mult?'× '+fmt(i.mult)+(i.multSrc==='Modelos'?' (Modelos)':''):'sem C/N no nome'}</div></td>
+     <td class="r num">${i.unid!=null?fmt(i.unid):'—'}<div class="src">${i.mult?'× '+fmt(i.mult)+(i.multSrc==='Modelos'?' (Modelos)':''):'sem C/N no nome'}</div>${notaEstoque(i)}</td>
      <td><select class="role" data-mont="${idx}" aria-label="Montagem de ${esc(i.cod)}"><option value="">Auto</option>${Array.from({length:Math.max(4,Math.max(0,...ITEMS.map(x=>x.mont||0))+1)},(_,k)=>`<option value="${k+1}"${i.mont===k+1?' selected':''}>Montagem ${String(k+1).padStart(2,'0')}</option>`).join('')}</select></td>
      <td class="src"><select class="role" data-role="${idx}" aria-label="Papel de ${esc(i.cod)} na montagem"><option value="p"${i.aprov?'':' selected'}>Principal</option><option value="a"${i.aprov?' selected':''}>Aproveitamento</option></select> ${i.aprov?'sai folhas × Nx':(i.qSrc==='informada'?(i.qNote?esc(i.qNote):'informada'):(i.qSrc?esc(i.qSrc)+' · confira':'falta a quantidade'))}</td>
      <td><label class="chk novo"><input type="checkbox" id="nv${idx}" data-novo="${idx}"${NOVOS[i.cod]?' checked':''}> ${NOVOS[i.cod]?'salvo':'material novo'}</label></td></tr>`).join('')}

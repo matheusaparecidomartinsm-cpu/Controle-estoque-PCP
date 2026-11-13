@@ -144,6 +144,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 .bmbox{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card);height:calc(100vh - 150px);min-height:520px}
 .bmbox iframe{width:100%;height:100%;border:0;display:block}
 .btn.montar{width:auto;padding:7px 14px;gap:8px;font-size:12.5px}
+.addm{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:2px 9px 2px 6px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--dim);font:600 11px var(--body);cursor:pointer;white-space:nowrap;opacity:0;transition:opacity var(--t-rapido) var(--ease),color var(--t-rapido),border-color var(--t-rapido)}
+tr:hover .addm,.addm:focus-visible{opacity:1}
+.addm:hover{color:var(--paper);border-color:var(--paper)}
+@media (hover:none){.addm{opacity:1}}
 .mont-ic{width:14px;height:14px;flex:0 0 14px}
 .kpi{position:relative;padding:18px 18px 20px;border-radius:18px;overflow:hidden;transition:transform var(--t-entra) var(--ease),border-color var(--t-rapido) var(--ease)}
 .kpi:hover{transform:translateY(-2px);border-color:#3A3A3A}
@@ -779,7 +783,9 @@ td.sug{font-weight:700;color:#fff}
       const NOMEF = { 7: 'OS', 8: 'última movimentação', 9: 'previsão' };
       const edt = (r, f, v) => state.canEdit ? '<button class="edt" type="button" data-i="' + r.i + '" data-f="' + f + '" aria-label="Alterar ' + NOMEF[f] + ' do ' + esc(r.cod) + '">' + txt(v) + LAPIS + '</button>' : txt(v);
       return '<tr class="r" style="--r:' + (Math.min(idx, 60) * 0.06).toFixed(2) + 's">'
-        + '<td style="' + k(0) + ';--st:' + m.cor + '"><span class="v item"><span class="cod">' + esc(r.cod) + '</span><button class="desc" type="button" data-i="' + r.i + '" title="' + esc(r.cod + ' - ' + r.nome) + ' (' + m.label + ')">' + esc(r.nome) + '</button></span></td>'
+        + '<td style="' + k(0) + ';--st:' + m.cor + '"><span class="v item"><span class="cod">' + esc(r.cod) + '</span><button class="desc" type="button" data-i="' + r.i + '" title="' + esc(r.cod + ' - ' + r.nome) + ' (' + m.label + ')">' + esc(r.nome) + '</button>'
+        + (r.semGiro ? '' : '<button class="addm" type="button" data-montar="1" data-t="' + r.tab + '" data-i="' + r.i + '" title="Adicionar à montagem com a quantidade para 60 dias" aria-label="Adicionar ' + esc(r.cod) + ' à montagem"><svg class="mont-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>montagem</button>')
+        + '</span></td>'
         + cell(1, 'n', fmt(r.media)) + cell(2, 'n', fmt(r.cx)) + cell(3, 'n', fmt(r.estoque)) + cell(4, 'n', fmt(r.emp))
         + cell(5, 'n', '<span style="font-weight:600;color:' + (r.disp < 0 ? 'var(--falta)' : 'var(--paper)') + '">' + fmt(r.disp) + '</span>')
         + cell(6, 'n', r.entregaTxt && r.entregaTxt !== '0' ? esc(r.entregaTxt) : '<span class="muted">—</span>')
@@ -814,19 +820,20 @@ td.sug{font-weight:700;color:#fff}
   const DIAS_ALVO = 60;
   function sugestao60(r) {
     const porDia = r.media / 30;
-    if (!(porDia > 0)) return { cx: 0, detalhe: 'sem consumo no período' };
+    if (!(porDia > 0)) return { cx: 0, detalhe: 'sem consumo no período', ctx: null };
     const ent = typeof state.docs[r.tab || state.tab]?.itens?.[r.i]?.[12] === 'number' ? state.docs[r.tab || state.tab].itens[r.i][12] : 0;
     const aReceber = ent + (r.osCx || 0);
+    const jaTem = r.disp + aReceber;
     const alvo = porDia * DIAS_ALVO;
-    const cx = Math.max(0, Math.ceil(alvo - r.disp - aReceber));
+    const cx = Math.max(0, Math.ceil(alvo - jaTem));
     const partes = [fmt(alvo) + ' cx para ' + DIAS_ALVO + ' dias', 'disponível ' + fmt(r.disp) + ' cx'];
     if (aReceber > 0) partes.push('a receber ' + fmt(aReceber) + ' cx');
-    return { cx, detalhe: partes.join(' − ').replace('− disponível', '− disponível') };
+    return { cx, detalhe: partes.join(' − '), ctx: { porDia, jaTem, sug: cx } };
   }
   function montarProduto(r) {
     const s = sugestao60(r);
     state.tab = 'montagem'; state.entrar = true; $('main').scrollTop = 0; rerender(true);
-    const msg = { type: 'bm:produto', cod: r.cod, nome: r.nome, caixas: s.cx, detalhe: s.detalhe };
+    const msg = { type: 'bm:produto', cod: r.cod, nome: r.nome, caixas: s.cx, detalhe: s.detalhe, ctx: s.ctx, somar: true };
     const f = abrirMontagem();
     // A biblioteca avisa quando está pronta; até lá o produto fica na fila.
     if (f.dataset.pronto === '1') f.contentWindow.postMessage(msg, location.origin);
@@ -845,6 +852,8 @@ td.sug{font-weight:700;color:#fff}
   ['pg-visao', 'pg-os'].forEach((id) => $(id).addEventListener('click', (e) => { const b = e.target.closest('.desc'); if (b) abrirProduto(Number(b.dataset.i), b.dataset.t); }));
   let qt; $('q').addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.q = e.target.value; rerender(false); }, 120); });
   $('tbody').addEventListener('click', (e) => {
+    const mb = e.target.closest('[data-montar]');
+    if (mb) { const t = mb.dataset.t || state.tab, i = Number(mb.dataset.i), doc = state.docs[t]; if (doc) montarProduto(Object.assign(computa(doc.itens[i], i, doc.atualizadoEm), { tab: t })); return; }
     const ed = e.target.closest('.edt'); if (ed) { editarCelula(ed); return; }
     const b = e.target.closest('.desc'); if (b) abrirProduto(Number(b.dataset.i), state.tab);
   });
