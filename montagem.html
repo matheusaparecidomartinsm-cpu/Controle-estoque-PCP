@@ -669,6 +669,36 @@ async function saveFile(name,blob){
     if(c==='rate_limited')throw new Error('já existe uma confirmação de download aberta; feche-a e tente de novo');
     throw new Error((c||'erro')+(e&&e.message?': '+e.message:''));}}
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);return 'ok';}
+let LISTA=[],LISTAFLS=0;
+// Lista dos itens que precisam de montagem, no formato do e-mail de abertura de O.S.
+async function exportLista(msgId){
+  const msg=document.getElementById(msgId||'expmsg')||{set textContent(v){}};
+  if(!LISTA.length){msg.textContent='Monte o material antes de exportar a lista.';return;}
+  const d=new Date();const stamp=`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`;
+  msg.textContent='Gerando…';
+  try{
+    await loadLib('lib-jspdf','https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',()=>!!(window.jspdf&&window.jspdf.jsPDF));
+    await loadLib('lib-autotable','https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js',()=>!!(window.jspdf&&window.jspdf.jsPDF&&window.jspdf.jsPDF.API&&window.jspdf.jsPDF.API.autoTable));
+    if(!(window.jspdf&&window.jspdf.jsPDF))throw new Error('o gerador de PDF não carregou');
+    const conf=LISTA.filter(r=>/Conferir/.test(r[0])||/conferir montagem/.test(r[1])).length;
+    const fls=LISTAFLS;
+    const doc=new window.jspdf.jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
+    doc.setFont('helvetica','bold');doc.setFontSize(12);
+    doc.text(`Itens para montagem — ${stamp.replace(/-/g,'/')}`,10,12);
+    doc.setFont('helvetica','normal');doc.setFontSize(8.5);
+    doc.text(`${LISTA.length} ite${LISTA.length===1?'m':'ns'} · ${fmt(fls)} folhas no total · ${conf} com montagem a conferir`,10,17.5);
+    doc.autoTable({head:[['Faca','Nome','Tipo Papel','Impressão','Lado Papel','Caixa De Embarque']],body:LISTA,startY:21,
+      margin:{left:10,right:10,top:14},theme:'grid',
+      styles:{font:'helvetica',fontStyle:'bold',fontSize:7,textColor:[0,0,0],lineColor:[80,80,80],lineWidth:0.2,valign:'middle',halign:'center',cellPadding:1.4,overflow:'linebreak'},
+      headStyles:{fillColor:[217,217,217],textColor:[0,0,0],fontSize:7.5,halign:'center'},
+      bodyStyles:{fillColor:[255,255,255]},
+      columnStyles:{0:{cellWidth:20},1:{cellWidth:76,halign:'left',valign:'top'},2:{cellWidth:34},3:{cellWidth:16},4:{cellWidth:14},5:{cellWidth:30}},
+      didDrawPage:(h)=>{doc.setFont('helvetica','normal');doc.setFontSize(7);
+        doc.text(`Página ${doc.internal.getNumberOfPages()}`,200,290,{align:'right'});}});
+    const r=await saveFile(`Itens para montagem ${stamp}.pdf`,doc.output('blob'));
+    msg.textContent=r==='ok'?'Lista pronta.':'Download cancelado.';
+  }catch(err){msg.textContent='Não consegui gerar a lista: '+(err&&err.message||err);}
+}
 async function exportMat(kind,msgId){const msg=document.getElementById(msgId||'expmsg')||{set textContent(v){}};const {head,rows}=matRows();
   if(!rows.length){msg.textContent='Monte o material antes de exportar.';return;}
   const d=new Date();const stamp=`${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`;
@@ -867,9 +897,26 @@ function render(errs){
       </tbody></table></div>
       <div class="src">Nx sugerido pela proporção das quantidades; altere para fixar. As células amarelas são editáveis.</div>
      </div></details>`;
-    PARTS.push({fb,mlab,M,lo,folhas,body,papel,cores,lados,caixa,eqBtn,conf,eqOpts});
+    PARTS.push({fb,mlab,M,lo,folhas,body,papel,cores,lados,caixa,eqBtn,conf,eqOpts,its,line});
   });
-  html+=`<div class="expbar"><span class="src">Exportar o material:</span><button class="btn" data-exp="xlsx">Planilha (.xlsx)</button><button class="btn" data-exp="pdf">PDF</button><button class="btn pri" data-exp="gs">Enviar p/ Google Sheets</button><button class="btn mini" data-exp="gsurl" title="Configurar o link do script">⚙</button><span class="src" id="expmsg"></span></div>`;
+  LISTA=[];LISTAFLS=PARTS.reduce((a,p)=>a+(p.folhas||0),0);
+  PARTS.forEach(p=>{
+    const oc=OCS[p.fb+'|'+(p.mlab||'')];
+    p.its.forEach(i=>{
+      const ult=(i.R&&i.R.rows&&i.R.rows.length)?Math.max(...i.R.rows.map(r=>r.os)):null;
+      const faca=p.fb===GUIL?'Corte Guilhotina':isNova(p.fb)?'Faca Nova':(p.fb&&p.fb!=='?')?('FB '+p.fb):(ult?`Conferir (OS ${ult})`:'Conferir');
+      const cab=p.folhas?`Imprimir ${fmt(p.folhas)} Folhas`:'Imprimir — Folhas (conferir montagem)';
+      const corpo=p.line(i).filter(Boolean);
+      if(oc)corpo.push('--OC: '+oc);
+      if(ult)corpo.push('--Ref. OS '+ult);
+      LISTA.push([faca,[cab,'',...corpo].join('\n'),
+        (!p.papel||p.papel==='A confirmar')?'Conferir':p.papel,
+        p.cores.length?p.cores.join(' / '):'Conferir',
+        p.lados.length?p.lados.join(' / '):'—',
+        (!p.caixa||p.caixa==='A confirmar')?'Padrão da última OS':p.caixa]);
+    });
+  });
+  html+=`<div class="expbar"><span class="src">Exportar o material:</span><button class="btn" data-exp="lista" title="Lista dos itens que precisam de montagem, para conferir e mandar para o orçamento">Lista para montar (PDF)</button><button class="btn" data-exp="xlsx">Planilha (.xlsx)</button><button class="btn" data-exp="pdf">PDF</button><button class="btn pri" data-exp="gs">Enviar p/ Google Sheets</button><button class="btn mini" data-exp="gsurl" title="Configurar o link do script">⚙</button><span class="src" id="expmsg"></span></div>`;
   const BYFB=[];PARTS.forEach(p=>{let g=BYFB.find(x=>x.fb===p.fb);if(!g){g={fb:p.fb,parts:[]};BYFB.push(g);}g.parts.push(p);});
   BYFB.forEach(({fb,parts},gi)=>{const p0=parts[0];const multi=parts.length>1;
     const ocK=p=>p.fb+'|'+(p.mlab||'');const ocL=p=>OCS[ocK(p)]?['--OC: '+OCS[ocK(p)]]:[];
@@ -937,7 +984,8 @@ mmout.addEventListener('click',async e=>{
     if(!confirm('Enviar esta montagem por e-mail para orcamento, orcamento2 e orcamento3@tuicial.com.br?'))return;addHist(row,oc.dataset.hfb,true);sendGS(false,[row],'cpmsg'+oc.dataset.orc,'email');return;}
   const hsv=e.target.closest('[data-hsave]');if(hsv){const tb=document.getElementById('xt'+hsv.dataset.hsave);if(!tb)return;addHist([...tb.querySelectorAll('tbody td')].map(td=>td.innerText.trim()),hsv.dataset.hfb,false);document.getElementById('cpmsg'+hsv.dataset.hsave).textContent='Salvo no histórico de orçamentos.';render([]);return;}
   const g1=e.target.closest('[data-gsone]');if(g1){const tb=document.getElementById('xt'+g1.dataset.gsone);sendGS(false,tb?[[...tb.querySelectorAll('tbody td')].map(td=>td.innerText.trim())]:null,'cpmsg'+g1.dataset.gsone);return;}
-  const ex=e.target.closest('[data-exp]');if(ex){if(ex.dataset.exp==='gs'||ex.dataset.exp==='gsurl'){sendGS(ex.dataset.exp==='gsurl');return;}exportMat(ex.dataset.exp);return;}
+  const ex=e.target.closest('[data-exp]');if(ex){if(ex.dataset.exp==='lista'){exportLista();return;}
+    if(ex.dataset.exp==='gs'||ex.dataset.exp==='gsurl'){sendGS(ex.dataset.exp==='gsurl');return;}exportMat(ex.dataset.exp);return;}
   const os=e.target.closest('.linkos');if(os){document.getElementById('q').value=os.dataset.os;tab('os');run();window.scrollTo(0,0);return;}
   const b=e.target.closest('[data-copy]');if(!b)return;const g=b.dataset.copy;ITEMS.forEach(i=>{if(NOVOS[i.cod]&&i._g)saveNovo(i);});const tb=document.getElementById('xt'+g);const msg=document.getElementById('cpmsg'+g);
   const cells=[...tb.querySelectorAll('td')].map(td=>td.innerText.trim());
