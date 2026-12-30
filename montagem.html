@@ -471,6 +471,9 @@ const GUIL='GUILHOTINA';let GUIL_M=null;
 const isPapelBandeja=i=>/PAPEL\s+(DE\s+)?BANDEJA/i.test(i.nome||'');
 const isNova=fb=>String(fb).startsWith('NOVA-');
 const fbLabel=fb=>fb===GUIL?'Corte Guilhotina':isNova(fb)?'Faca Nova':'FB '+fb;
+const MPIZZA=(()=>{const RX=/LAPELA|BANDEJA\s+MULTIUSO\s+'?P'?(\s|$)/i,c={};(DATA.os||[]).forEach(o=>{const fb=(o.fb||[])[0];if(!fb)return;(o.monts||[]).forEach(m=>{let p=0,a=0;(m.itens||[]).forEach(i=>{if(RX.test(i.nome||''))a+=i.nx||0;else p+=i.nx||0;});if(p&&a){c[fb]=c[fb]||{};c[fb][p]=(c[fb][p]||0)+1;}});});const r={};Object.keys(c).forEach(fb=>{r[fb]=Number(Object.entries(c[fb]).sort((x,y)=>y[1]-x[1])[0][0]);});return r;})();
+// espaços de pizza da faca: o aproveitamento NÃO tira molde da pizza (1 pizza = 1 aproveitamento)
+function getMp(fb){return MPIZZA[fb]||getM(fb);}
 function getM(fb){if(CUSTOM_M[fb])return Number(CUSTOM_M[fb]);if(fb===GUIL)return GUIL_M;const F=FBI[fb];return F&&F.moldes[0]?Number(F.moldes[0][0]):null;}
 function setM(fb,n){if(n>0)CUSTOM_M[fb]=n;else delete CUSTOM_M[fb];try{localStorage.setItem('bm-moldes',JSON.stringify(CUSTOM_M))}catch(e){}}
 function normFB(x){const d=String(x||'').replace(/\D/g,'');return d?d.padStart(4,'0'):'';}
@@ -826,7 +829,7 @@ function render(errs){
     else if(new Set(its.filter(i=>!i.aprov).map(i=>i.cod.split('.')[0])).size>1){const by=new Map(),aps=its.filter(i=>i.aprov);
       its.filter(i=>!i.aprov).forEach(i=>{const f=i.cod.split('.')[0];if(!by.has(f))by.set(f,[]);by.get(f).push(i);});
       [...by.values()].forEach((l,k)=>mlist.push([fb,k===0?l.concat(aps):l,`Montagem ${String(k+1).padStart(2,'0')}`,false]));}
-    else if(M&&its.length>M){const ord=[...its].sort((a,b)=>(a.aprov-b.aprov)||((b.unid||0)-(a.unid||0)));const n=Math.ceil(ord.length/M);
+    else if(M&&its.filter(i=>!i.aprov).length>M){const ord=[...its].sort((a,b)=>(a.aprov-b.aprov)||((b.unid||0)-(a.unid||0)));const n=Math.ceil(ord.length/M);
       for(let k=0;k<n;k++)mlist.push([fb,ord.slice(k*M,(k+1)*M),`Montagem ${String(k+1).padStart(2,'0')}`,false]);}
     else mlist.push([fb,its,'',false]);});
   const PARTS=[];
@@ -835,8 +838,8 @@ function render(errs){
     const lo=fb!=='?'?lastOSofFB(fb):null;
     const papel=(()=>{const sv=its.map(i=>PAPSAV[i.cod]).find(Boolean);if(sv)return sv;const c=topc(its.flatMap(i=>((fb===GUIL||isNova(fb))?i.R.rows:i.R.rows.filter(r=>r.fb===fb))),r=>r.papel);if(c[0])return c[0][0];if(lo&&lo.papel[0])return `${lo.papel[0].nome} ${lo.papel[0].gram}g`;return 'A confirmar';})();
     const mains=its.filter(i=>!i.aprov),aps=its.filter(i=>i.aprov);const hasAp=mains.length&&aps.length;
-    if(hasAp&&M&&M%2===0){const h=M/2;const w=a=>a.map(i=>Object.assign(Object.create(i),{unid:i.unid||1}));
-      const n1=distribute(w(mains),h),n2=distribute(w(aps),h);mains.forEach((it,k)=>it.nx=it.nxMan||n1[k]);aps.forEach((it,k)=>it.nx=it.nxMan||n2[k]);}
+    if(hasAp){const Mp=getMp(fb)||M;const w=a=>a.map(i=>Object.assign(Object.create(i),{unid:i.unid||1}));
+      const n1=distribute(w(mains),Mp),n2=distribute(w(aps),Mp);mains.forEach((it,k)=>it.nx=it.nxMan||n1[k]);aps.forEach((it,k)=>it.nx=it.nxMan||n2[k]);}
     else{const nxs=distribute(its,M);its.forEach((it,k)=>it.nx=nxs[k]);}
     const base=hasAp?mains:its;
     const folhas=base.every(i=>i.unid&&i.nx)?Math.max(...base.map(i=>Math.ceil(i.unid/i.nx))):null;
@@ -854,7 +857,9 @@ function render(errs){
       else if(isFranq(i.nome)){l.push('--Ped.Franqueado Liberando para manter estoque');if(i.note)l.push(i.note);}
       else{const extra=[i.ped?`Ped. ${i.ped}`:'',i.note].filter(Boolean).join(' – ');if(extra)l.push(extra);}l.push('');return l;};
     const body=(hasAp?[...mains.flatMap(line),'**** APROVEITAMENTOS','',...aps.flatMap(line)]:its.flatMap(line));
-    const somaNx=its.reduce((s,i)=>s+(i.nx||0),0);
+    const somaNx=(hasAp?mains:its).reduce((s,i)=>s+(i.nx||0),0);
+    const somaAp=aps.reduce((s,i)=>s+(i.nx||0),0);
+    const Mref=hasAp?(getMp(fb)||M):M;
     its.forEach(i=>i._g={fb,M,papel,cores:cores.join(' / '),lado:lados.join(' / '),caixa,folhas,grupo:its.map(x=>({cod:x.cod,nx:x.nx,aprov:!!x.aprov}))});
     const checks=[];
     its.forEach(i=>{if(!i.mult)checks.push(['w',`${i.cod}: o nome não tem C/N e a planilha de Modelos não tem quantidade por caixa; a quantidade foi usada como unidades.`]);else if(i.multSrc==='Modelos')checks.push(['w',`${i.cod}: o nome não tem C/N; usei ${fmt(i.mult)} un por caixa da planilha de Modelos.`]);});
@@ -863,15 +868,15 @@ function render(errs){
     its.forEach(i=>{if(i.cadHit&&i.fbSel===i.cadHit.fb)checks.push(['w',`${i.cod}: sem O.S. no histórico; FB ${i.cadHit.fb} sugerida pelo cadastro de facas (${i.cadHit.t} ${i.cadHit.cli} – ${i.cadHit.prod}). Confira.`]);});
     if(fb===GUIL)checks.push(['w',`Papel bandeja não usa FB: Faca = Corte Guilhotina. Cortes por folha${M?': '+M+' (do histórico)':' não encontrados; defina no campo moldes'}.`]);
     if(fb==='?')checks.push(['w','Nenhuma FB encontrada no histórico para esses códigos. Informe com FB-0000 no início da linha.']);
-    if(M&&somaNx!==M)checks.push(['w',`Soma dos Nx = ${somaNx}, mas ${fb===GUIL?'o Corte Guilhotina':'a FB '+fb} tem ${M} ${fb===GUIL?'cortes':'moldes'}.`]);
-    else if(M)checks.push(['o',`Soma dos Nx = ${somaNx} = ${M} ${fb===GUIL?'cortes do Corte Guilhotina':'moldes da FB '+fb}.`]);
+    if(Mref&&somaNx!==Mref)checks.push(['w',`Soma dos Nx ${hasAp?'das pizzas ':''}= ${somaNx}, mas ${fb===GUIL?'o Corte Guilhotina':'a FB '+fb} tem ${Mref} ${fb===GUIL?'cortes':'moldes'}.`]);
+    else if(Mref)checks.push(['o',`Soma dos Nx ${hasAp?'das pizzas ':''}= ${somaNx} = ${Mref} ${fb===GUIL?'cortes do Corte Guilhotina':'moldes da FB '+fb}.`]);
     if(mlab&&!manual)checks.push(['w',`São mais produtos do que os ${M} ${fb===GUIL?'cortes do Corte Guilhotina':'moldes da FB '+fb}; a biblioteca dividiu em montagens (esta é a ${mlab}). Cada montagem tem as suas folhas.`]);
     const fls=base.filter(i=>i.unid&&i.nx).map(i=>({i,f:Math.ceil(i.unid/i.nx)}));
     if(fls.length>1){const mn=Math.min(...fls.map(x=>x.f)),mx=Math.max(...fls.map(x=>x.f));
       if(mx===mn)checks.push(['o2',`Todos os materiais fecham em ${fmt(mx)} folhas.`]);
       else checks.push(['w',`Folhas por material: ${fls.map(x=>x.i.cod+' '+fmt(x.f)).join(' · ')}. Com essas quantidades não fecha igual. Clique em Igualar folhas: a biblioteca muda o mínimo possível do pedido.`]);}
     const unequal=fls.length>1&&Math.min(...fls.map(x=>x.f))!==Math.max(...fls.map(x=>x.f));
-    if(hasAp)checks.push(['w',`Aproveitamento: ${aps.map(i=>i.cod).join(', ')} na FB da pizza, ocupando ${aps.reduce((s,i)=>s+(i.nx||0),0)} moldes. A quantidade deles sai de folhas × Nx.`]);
+    if(hasAp)checks.push(['w',`Aproveitamento: ${aps.map(i=>i.cod).join(', ')} na FB da pizza, 1 pizza = 1 aproveitamento. Não tiram molde da pizza: ${somaNx} de pizza e ${somaAp} de aproveitamento. A quantidade deles sai de folhas × Nx.`]);
     its.filter(i=>!(hasAp&&i.aprov)).forEach(i=>{if(i.unid==null)checks.push(['w',`${i.cod}: quantidade não informada e sem histórico.`]);else if(i.qSrc&&i.qSrc!=='informada')checks.push(['w',`${i.cod}: quantidade não informada, usei a ${i.qSrc}. Defina no quadro Quantidades.`]);if(i.byName&&i.matches[1]&&i.matches[1].b>=i.matches[0].b)checks.push(['w',`${i.cod}: há ${i.matches.filter(m=>m.b>=i.matches[0].b).length} códigos com esse nome. Usei o que saiu na O.S. mais recente${i.matches[0].last?' ('+i.matches[0].last+')':''}. Troque na lista ao lado do código se precisar.`]);});
     if(!cores.length)checks.push(['w','As planilhas não têm as cores de impressão. Coloque na linha (ex.: 4 0) ou edite a célula.']);
     if(cxs.length>1)checks.push(['w','Os produtos usam caixas diferentes: '+cxs.join(' e ')+'.']);
